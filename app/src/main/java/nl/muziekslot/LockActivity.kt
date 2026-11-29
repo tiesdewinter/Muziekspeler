@@ -13,6 +13,7 @@ import android.media.session.*
 import android.os.*
 import android.view.*
 import android.widget.*
+import kotlin.math.abs
 
 class LockActivity : Activity() {
     private lateinit var bg: ImageView
@@ -27,6 +28,24 @@ class LockActivity : Activity() {
     private lateinit var hint: TextView
     private lateinit var shade: View
     private var dim = false
+    private var demo = false
+    private fun lockedNow() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    private lateinit var date: TextClock
+    private lateinit var spacerA: View
+    private lateinit var spacerB: View
+    private lateinit var dimmer: View
+    private var radiusDp = 24
+    private var blurOn = true
+    private var dimNormal = 0
+    private var aodBright = 1
+    private var aodDim = 0
+    private var aodDelay = 30
+    private lateinit var root: FrameLayout
+    private var downX = 0f
+    private var downY = 0f
+    private var dragging = false
+    private var ignoreGesture = false
+    private var vt: VelocityTracker? = null
     private var ctrl: MediaController? = null
     private val h = Handler(Looper.getMainLooper())
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -37,6 +56,7 @@ class LockActivity : Activity() {
     }
     private val tick = object : Runnable {
         override fun run() {
+            if (!demo && !lockedNow()) { finish(); return }
             ctrl?.playbackState?.let { s ->
                 val pos = if (s.state == PlaybackState.STATE_PLAYING)
                     s.position + ((SystemClock.elapsedRealtime() - s.lastPositionUpdateTime) * s.playbackSpeed).toLong()
@@ -76,7 +96,7 @@ class LockActivity : Activity() {
             View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
             View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
 
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         bg = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; scaleX = 1.5f; scaleY = 1.5f }
         if (Build.VERSION.SDK_INT >= 31) bg.setRenderEffect(RenderEffect.createBlurEffect(90f, 90f, Shader.TileMode.CLAMP))
         root.addView(bg, -1, -1)
@@ -87,7 +107,7 @@ class LockActivity : Activity() {
             scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x33FFFFFF)
             clipToOutline = true
             outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, dp(16).toFloat())
+                override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, dp(radiusDp).toFloat())
             }
         }
         clock = TextClock(this).apply {
@@ -95,6 +115,10 @@ class LockActivity : Activity() {
             textSize = 80f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             letterSpacing = -0.03f; includeFontPadding = false
+        }
+        date = TextClock(this).apply {
+            format24Hour = "EEE d MMM"; format12Hour = "EEE d MMM"
+            textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
         }
         title = label("", 24f, true); artist = label("", 18f).apply { alpha = 0.7f }
         seek = SeekBar(this).apply {
@@ -118,36 +142,45 @@ class LockActivity : Activity() {
         }
         hint = label("Veeg omhoog om te ontgrendelen", 12f).apply { alpha = 0.5f }
 
+        spacerA = View(this); spacerB = View(this)
         col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(32), dp(72), dp(32), dp(40))
-            addView(clock, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(24) })
+            addView(clock, LinearLayout.LayoutParams(-1, -2))
+            addView(date, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
+            addView(spacerA, LinearLayout.LayoutParams(-1, 0, 0f))
             addView(art, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(28) })
+            addView(spacerB, LinearLayout.LayoutParams(-1, 0, 0f))
             addView(title); addView(artist); addView(seek, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
             addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
             addView(hint, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24) })
         }
         root.addView(col, -1, -1)
+        dimmer = View(this).apply { setBackgroundColor(Color.BLACK); alpha = 0f }
+        root.addView(dimmer, -1, -1)
         setContentView(root)
 
-        var downY = 0f
-        root.setOnTouchListener { _, e ->
-            if (e.action == MotionEvent.ACTION_DOWN) downY = e.y
-            if (e.action == MotionEvent.ACTION_UP && downY - e.y > dp(150)) {
-                getSystemService(KeyguardManager::class.java).requestDismissKeyguard(this, null); finish()
-            }
-            true
-        }
         registerReceiver(unlocked, IntentFilter(Intent.ACTION_USER_PRESENT))
     }
 
     override fun onStart() {
         super.onStart()
+        root.translationY = 0f
+        applyPrefs()
+        demo = intent.getBooleanExtra("demo", false)
+        if (!demo && !lockedNow()) { finish(); return }
         try {
             val list = getSystemService(MediaSessionManager::class.java)
                 .getActiveSessions(ComponentName(this, MediaListener::class.java))
             ctrl = list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: list.firstOrNull()
         } catch (e: SecurityException) { Toast.makeText(this, "Geef eerst toegang tot meldingen", Toast.LENGTH_LONG).show() }
-        val c = ctrl ?: return finish()
+        val c = ctrl
+        if (c == null) {
+            if (demo) {
+                title.text = "Speed of Love"; artist.text = "Takanaka"; seek.max = 100; seek.progress = 40
+                resetDim()
+            } else finish()
+            return
+        }
         c.registerCallback(cb); showMeta(c.metadata); showState(c.playbackState); h.post(tick); resetDim()
     }
 
@@ -172,31 +205,106 @@ class LockActivity : Activity() {
 
     private val goDim = Runnable { setDim(true) }
     private val stop = Runnable { finish() }
-    private fun resetDim() { h.removeCallbacks(goDim); h.postDelayed(goDim, 30_000) }
+    private fun resetDim() { h.removeCallbacks(goDim); h.postDelayed(goDim, aodDelay * 1000L) }
 
     private fun setDim(d: Boolean) {
         dim = d
         val a = window.attributes
-        a.screenBrightness = if (d) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        a.screenBrightness = if (d) (aodBright / 100f) else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         window.attributes = a
         // Achtergrond weg; bediening onzichtbaar maar behoudt zijn plek, zodat hoes, tijd en titel niet verschuiven
         val gone = if (d) View.GONE else View.VISIBLE
         val invis = if (d) View.INVISIBLE else View.VISIBLE
-        bg.visibility = gone; shade.visibility = gone
+        val bgVis = if (d || !blurOn) View.GONE else View.VISIBLE
+        bg.visibility = bgVis; shade.visibility = bgVis
         seek.visibility = invis; row.visibility = invis; hint.visibility = invis
         // Hoes zwart-wit
         art.colorFilter = if (d) ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }) else null
         clock.alpha = if (d) 0.7f else 1f
+        date.alpha = if (d) 0.5f else 0.8f
+        dimmer.alpha = (if (d) aodDim else dimNormal) / 100f
         title.alpha = if (d) 0.7f else 1f
         artist.alpha = if (d) 0.5f else 0.7f
         art.alpha = if (d) 0.6f else 1f
     }
 
+    private fun applyPrefs() {
+        fun g(k: String, d: Int) = Prefs.get(this, k, d)
+        when (g("hours", 0)) {
+            1 -> { clock.format12Hour = "h:mm"; clock.format24Hour = "h:mm" }
+            2 -> { clock.format12Hour = "HH:mm"; clock.format24Hour = "HH:mm" }
+            else -> { clock.format12Hour = "h:mm"; clock.format24Hour = "HH:mm" }
+        }
+        clock.textSize = g("clockSize", 80).toFloat()
+        clock.visibility = if (g("clockOn", 1) == 1) View.VISIBLE else View.GONE
+        date.visibility = if (g("date", 1) == 1) View.VISIBLE else View.GONE
+        radiusDp = g("radius", 24); art.invalidateOutline()
+        val square = g("artMode", 0) == 0
+        val dm = resources.displayMetrics
+        val side = minOf(dm.widthPixels - dp(64), (dm.heightPixels * 0.42f).toInt())
+        val lp = art.layoutParams as LinearLayout.LayoutParams
+        if (square) { lp.width = side; lp.height = side; lp.weight = 0f; lp.gravity = Gravity.CENTER_HORIZONTAL }
+        else { lp.width = -1; lp.height = 0; lp.weight = 1f; lp.gravity = -1 }
+        art.layoutParams = lp
+        for (sp in listOf(spacerA, spacerB)) {
+            val l = sp.layoutParams as LinearLayout.LayoutParams
+            l.weight = if (square) 1f else 0f; sp.layoutParams = l
+        }
+        blurOn = g("blur", 1) == 1; dimNormal = g("dimNormal", 0)
+        aodBright = g("aodBright", 1); aodDim = g("aodDim", 0); aodDelay = g("aodDelay", 30)
+        setDim(dim)
+    }
+
+    private fun onSeek(x: Float, y: Float): Boolean {
+        val r = Rect()
+        if (!seek.getGlobalVisibleRect(r)) return false
+        r.inset(0, -dp(24))
+        return r.contains(x.toInt(), y.toInt())
+    }
+
+    private fun dismissAnim() {
+        getSystemService(KeyguardManager::class.java).requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+            override fun onDismissSucceeded() { finish() }
+            override fun onDismissCancelled() { root.animate().translationY(0f).setDuration(200).start() }
+            override fun onDismissError() { finish() }
+        })
+        root.animate().translationY(-root.height.toFloat()).setDuration(220).start()
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.action == MotionEvent.ACTION_DOWN) {
-            val was = dim
-            setDim(false); resetDim()
-            if (was) return true
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val was = dim
+                setDim(false); resetDim()
+                downX = ev.rawX; downY = ev.rawY; dragging = false
+                vt?.recycle(); vt = VelocityTracker.obtain(); vt?.addMovement(ev)
+                ignoreGesture = was
+                if (was) return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (ignoreGesture) return true
+                vt?.addMovement(ev)
+                val dy = ev.rawY - downY
+                if (!dragging && -dy > ViewConfiguration.get(this).scaledTouchSlop &&
+                    abs(dy) > abs(ev.rawX - downX) && !onSeek(downX, downY)) {
+                    dragging = true
+                    val c = MotionEvent.obtain(ev); c.action = MotionEvent.ACTION_CANCEL
+                    super.dispatchTouchEvent(c); c.recycle()
+                }
+                if (dragging) { root.translationY = minOf(0f, dy); return true }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (ignoreGesture) { ignoreGesture = false; return true }
+                if (dragging) {
+                    dragging = false
+                    vt?.addMovement(ev); vt?.computeCurrentVelocity(1000)
+                    val vy = vt?.yVelocity ?: 0f
+                    val dy = ev.rawY - downY
+                    if (-dy > root.height * 0.25f || vy < -1500f) dismissAnim()
+                    else root.animate().translationY(0f).setDuration(200).start()
+                    return true
+                }
+            }
         }
         return super.dispatchTouchEvent(ev)
     }

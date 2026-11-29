@@ -22,7 +22,8 @@ class MainActivity : Activity() {
         fun btn(t: String, a: () -> Unit) = col.addView(Button(this).apply { text = t; setOnClickListener { a() } })
         btn("1. Toegang tot meldingen") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         btn("2. Weergave boven andere apps") { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
-        btn("Test nu") { startActivity(Intent(this, LockActivity::class.java)) }
+        btn("Instellingen") { startActivity(Intent(this, SettingsActivity::class.java)) }
+        btn("Test nu") { startActivity(Intent(this, LockActivity::class.java).putExtra("demo", true)) }
         setContentView(col)
     }
 
