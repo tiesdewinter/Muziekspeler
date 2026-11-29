@@ -2,6 +2,8 @@ name: Build APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -11,15 +13,14 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
-      - name: Toon bestanden
-        run: find . -not -path './.git/*' -type f | head -50
       - name: Bouw APK
-        run: |
-          S=$(find . -name settings.gradle.kts -not -path './.git/*' | head -1)
-          echo "Project gevonden in: $S"
-          cd "$(dirname "$S")"
-          gradle assembleDebug --stacktrace
-      - uses: actions/upload-artifact@v4
+        run: gradle assembleRelease --stacktrace
+      - name: Hernoem APK
+        run: cp app/build/outputs/apk/release/app-release.apk MuziekSlot.apk
+      - name: Publiceer release
+        uses: softprops/action-gh-release@v2
         with:
-          name: MuziekSlot-apk
-          path: "**/app-debug.apk"
+          tag_name: build-${{ github.run_number }}
+          name: MuziekSlot build ${{ github.run_number }}
+          files: MuziekSlot.apk
+          make_latest: true
