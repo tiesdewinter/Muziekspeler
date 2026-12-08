@@ -29,6 +29,18 @@ class LockActivity : Activity() {
     private lateinit var shade: View
     private var dim = false
     private var demo = false
+    private fun hideBars() {
+        if (Build.VERSION.SDK_INT >= 30) window.insetsController?.let {
+            it.hide(WindowInsets.Type.systemBars())
+            it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideBars()
+    }
+
     private fun lockedNow() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
     private lateinit var date: TextClock
     private lateinit var spacerA: View
@@ -158,6 +170,19 @@ class LockActivity : Activity() {
         dimmer = View(this).apply { setBackgroundColor(Color.BLACK); alpha = 0f }
         root.addView(dimmer, -1, -1)
         setContentView(root)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 28) {
+            val wa = window.attributes
+            wa.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30)
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = wa
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            hideBars()
+        }
 
         registerReceiver(unlocked, IntentFilter(Intent.ACTION_USER_PRESENT))
     }
